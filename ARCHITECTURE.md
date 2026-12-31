@@ -77,3 +77,50 @@ make bench         # python -m benchmarks.latency
 make build         # python -m build (wheel)
 make ci            # lint + typecheck + test
 ```
+
+## Data / event flow (target)
+
+**FACT** — `PerceptionEvent → ContextSnapshot → ActionRequest → ActionResult`, i.e.
+perception → context → resolution → action → OS control. `PerceptionEvent` is **generic
+over a modality-owned `payload: P`** (bounded by `ModalityPayload`) so no modality-specific
+type enters `core/`. (`core/events.py` docstrings; `docs/architecture.md` lines 33–35.)
+
+## The extraction invariant
+
+**FACT** — `core/` must not import `gestureos`. Enforced two ways:
+1. **import-linter** forbidden contract (`make imports` / CI; `pyproject.toml`
+   `[tool.importlinter]`, `forbidden_modules = ["gestureos"]`).
+2. **Two-fake-consumer contract test** (`tests/test_core_contract.py`): a gesture-fake and
+   a voice-fake run the identical `event → context → resolve → dispatch` core path.
+(`docs/architecture.md` lines 21–35; `AGENTS.md` lines 9–10.)
+
+## Latency architecture (D-0005)
+
+**FACT** — Two dispatch paths. The asyncio `Bus` handles **fan-out** (context, dashboard,
+logging) where small queueing latency is acceptable; it is bounded and newest-wins so a
+slow consumer never stalls publishers. The **perception→action** chain bypasses the bus
+via `FastPath` (direct synchronous inline dispatch) to protect the p95 < 50 ms budget — an
+async queue hop per frame would add latency and jitter. (`DECISIONS.md` D-0005;
+`docs/architecture.md` lines 37–43.)
+
+## Perception stack (planned)
+
+**FACT** — MediaPipe **Tasks API** only (`HandLandmarker` / `FaceLandmarker` with a
+downloaded `.task` model); the legacy `mediapipe.solutions` API is removed and must not be
+used. `opencv-python-headless` is used so CI imports cleanly without an X server.
+(`DECISIONS.md` D-0003; `CLAUDE.md` line 31.)
+
+## Cross-OS control (planned)
+
+**FACT** — One `OSController` protocol (`core/protocols.py`) with backends for Linux,
+Windows (`pyautogui` / `pywin32` / `pygetwindow`, installed via platform markers,
+`pyproject.toml` `[project.optional-dependencies].windows`), and a no-op/recording backend
+for headless CI. **UNKNOWN** — the concrete Linux backend library choice is not fixed in
+code yet (README phrasing only).
+
+## Related documents
+
+- Layer detail: [`docs/architecture.md`](docs/architecture.md)
+- Decisions: [`DECISIONS.md`](DECISIONS.md)
+- Build plan: [`plans/gestureos-construction.md`](plans/gestureos-construction.md)
+- Constraints: [`CONSTRAINTS.md`](CONSTRAINTS.md) · Technical requirements: [`TRD.md`](TRD.md)
